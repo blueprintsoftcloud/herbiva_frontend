@@ -2274,35 +2274,7 @@ const Navbar = ({
                     </button>
                   )}
 
-                  {/* Notifications item in mobile drawer - Only shown when logged in */}
-                  {isAuthenticated && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        if (isAdmin) {
-                          navigate(`${adminDashboardPath}/notifications`);
-                        } else {
-                          setNotifOpen(true);
-                        }
-                      }}
-                      className={`flex items-center justify-between w-full px-3.5 py-3 rounded-xl transition-all duration-200 mx-2 text-xs font-bold cursor-pointer ${
-                        isDark
-                          ? "text-zinc-300 hover:text-[var(--theme-primary)] hover:bg-white/10"
-                          : "text-gray-700 hover:text-[var(--theme-primary)] hover:bg-gray-100"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <BellIcon className="h-4 w-4 text-gray-500" />
-                        <span>Notifications</span>
-                      </div>
-                      {unreadCount > 0 && (
-                        <span className="text-[10px] bg-rose-500 text-white font-bold rounded-full px-2 py-0.5 shadow-xs">
-                          {unreadCount > 99 ? "99+" : unreadCount}
-                        </span>
-                      )}
-                    </button>
-                  )}
+
                 </div>
               </div>
 

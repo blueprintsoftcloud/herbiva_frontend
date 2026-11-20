@@ -22,6 +22,7 @@ import { useWishlist } from "../context/WishlistContext";
 import { domainUrl } from "../utils/constant";
 import FooterSection from "../components/FooterSection";
 import { normalizeProduct, calculateDiscountedPrice } from "../utils/product";
+import { normalizeCategory } from "../utils/category";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import PageSeo from "./seo/PageSeo";
 import { useSeoSettings } from "../context/SeoContext";

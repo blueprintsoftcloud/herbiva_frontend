@@ -20,6 +20,9 @@ import { BeatLoader } from "react-spinners";
 import { fetchPincodeDetails } from "../utils/pincodeLookup";
 import CouponCarousel from "../components/CouponCarousel";
 
+// Fixed advance payment required for Cash on Delivery (configurable in code)
+export const COD_ADVANCE_AMOUNT = 100;
+
 const validateTransactionId = (val: string) => {
   const cleaned = val.trim().replace(/[\s-]/g, "");
   if (!cleaned) return { isValid: false, message: "", type: "EMPTY" };
@@ -232,7 +235,9 @@ const CheckoutPage = () => {
   });
   // Flag to hide Pay Online button without removing any underlying payment functionality
   const SHOW_ONLINE_PAYMENT = false;
-  const [paymentMethod, setPaymentMethod] = useState(SHOW_ONLINE_PAYMENT ? "Online" : "POD");
+  // Priority: "QR" is 1st priority when customer reaches checkout
+  const hasUserSelectedPaymentMethod = useRef(false);
+  const [paymentMethod, setPaymentMethod] = useState<string>("QR");
   const [loading, setLoading] = useState(false);
   const [position, setPosition] = useState<[number, number] | null>(
     prefill?.addressPrefill?.lat && prefill?.addressPrefill?.lng
@@ -295,16 +300,32 @@ const CheckoutPage = () => {
       .then((res) => {
         const s = res.data?.settings;
         if (s) {
+          const isQrEnabled = s.PAYMENT_QR_ENABLED === "true" || s.PAYMENT_QR_ENABLED === "1" || s.PAYMENT_QR_ENABLED === true;
+          const hasQrDetails = Boolean(s.PAYMENT_QR_UPI_ID || s.PAYMENT_QR_CODE);
           setQrConfig({
-            enabled: s.PAYMENT_QR_ENABLED === "true" || s.PAYMENT_QR_ENABLED === "1" || s.PAYMENT_QR_ENABLED === true,
+            enabled: isQrEnabled,
             qrCode: s.PAYMENT_QR_CODE || "",
             upiId: s.PAYMENT_QR_UPI_ID || "",
             accountName: s.PAYMENT_QR_ACCOUNT_NAME || "",
             instructions: s.PAYMENT_QR_INSTRUCTIONS || "",
           });
+          // Priority: Pay with QR 1st if enabled, else fallback to Online if enabled, else POD
+          if (!hasUserSelectedPaymentMethod.current) {
+            if (isQrEnabled && hasQrDetails) {
+              setPaymentMethod("QR");
+            } else if (SHOW_ONLINE_PAYMENT) {
+              setPaymentMethod("Online");
+            } else {
+              setPaymentMethod("POD");
+            }
+          }
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!hasUserSelectedPaymentMethod.current) {
+          setPaymentMethod(SHOW_ONLINE_PAYMENT ? "Online" : "POD");
+        }
+      });
   }, []);
 
   // Fetch logged in customer profile details for accurate activity tracking
@@ -924,6 +945,16 @@ const CheckoutPage = () => {
     }
 
     if (paymentMethod === "POD") {
+      if (Number(totalAmount) > COD_ADVANCE_AMOUNT) {
+        setQrModalStep("SCAN");
+        const isMobile =
+          typeof window !== "undefined" &&
+          (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 640);
+        setQrViewMode(isMobile ? "APP" : "QR");
+        setShowQrModal(true);
+        return;
+      }
+
       let toastId;
       try {
         setLoading(true);
@@ -979,8 +1010,14 @@ const CheckoutPage = () => {
     const cleanTxId = qrTransactionId.trim().replace(/[\s-]/g, "");
     const txValidation = validateTransactionId(qrTransactionId);
 
+    // Require either a valid Transaction ID or a payment screenshot
+    if (!cleanTxId && !qrScreenshotFile) {
+      toast.error("Please enter a Transaction ID (UTR) or attach a payment screenshot to proceed.");
+      return;
+    }
+
     // If customer entered a Transaction ID, validate format
-    if (qrTransactionId.trim() && !txValidation.isValid) {
+    if (cleanTxId && !txValidation.isValid) {
       toast.error(txValidation.message);
       return;
     }
@@ -998,7 +1035,10 @@ const CheckoutPage = () => {
       if (qrScreenshotFile) fd.append("screenshot", qrScreenshotFile);
       fd.append("shippingAddress", JSON.stringify(shippingAddressPayload));
 
-      await api.post("/order/placeOrderQR", fd, {
+      const isCodAdvance = paymentMethod === "POD" && Number(totalAmount) > COD_ADVANCE_AMOUNT;
+      const endpoint = isCodAdvance ? "/order/placeOrderPOD" : "/order/placeOrderQR";
+
+      await api.post(endpoint, fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
 
@@ -1010,7 +1050,11 @@ const CheckoutPage = () => {
       }
 
       toast.dismiss(toastId);
-      toast.success("Order placed successfully with QR payment!");
+      toast.success(
+        isCodAdvance
+          ? "COD order confirmed with ₹100 advance payment!"
+          : "Order placed successfully with QR payment!"
+      );
       setShowQrModal(false);
       setQrModalStep("SCAN");
       setQrTransactionId("");
@@ -1050,13 +1094,17 @@ const CheckoutPage = () => {
         0,
       ).toFixed(2);
 
+  const isCodAdvance = paymentMethod === "POD" && Number(totalAmount) > COD_ADVANCE_AMOUNT;
+  const effectiveQrAmount = isCodAdvance ? COD_ADVANCE_AMOUNT : Number(totalAmount);
+
   // Generate dynamic amount-embedded UPI QR code on the fly
   useEffect(() => {
-    if (qrConfig.upiId && totalAmount) {
+    if (qrConfig.upiId && effectiveQrAmount > 0) {
       const payeeName = qrConfig.accountName?.trim() || "Store";
+      const tn = isCodAdvance ? `COD Advance Payment - ${payeeName}` : `Order Payment - ${payeeName}`;
       const upiUri = `upi://pay?pa=${encodeURIComponent(qrConfig.upiId.trim())}&pn=${encodeURIComponent(
         payeeName
-      )}&am=${totalAmount}&cu=INR&tn=${encodeURIComponent(`Order Payment - ${payeeName}`)}`;
+      )}&am=${effectiveQrAmount}&cu=INR&tn=${encodeURIComponent(tn)}`;
 
       QRCode.toDataURL(upiUri, {
         width: 340,
@@ -1075,7 +1123,7 @@ const CheckoutPage = () => {
     } else {
       setDynamicQrUrl(null);
     }
-  }, [qrConfig.upiId, qrConfig.accountName, totalAmount]);
+  }, [qrConfig.upiId, qrConfig.accountName, effectiveQrAmount, isCodAdvance]);
 
   // Handle direct 1-tap redirect to mobile UPI apps (GPay, PhonePe, Paytm, or Any UPI app)
   const handleUpiAppRedirect = (app: "gpay" | "phonepe" | "paytm" | "any") => {
@@ -1087,8 +1135,8 @@ const CheckoutPage = () => {
     const payeeName = qrConfig.accountName?.trim() || "Store";
     const pa = qrConfig.upiId.trim();
     const pn = payeeName;
-    const am = String(totalAmount);
-    const tn = `Order Payment - ${payeeName}`;
+    const am = String(effectiveQrAmount);
+    const tn = isCodAdvance ? `COD Advance Payment - ${payeeName}` : `Order Payment - ${payeeName}`;
     const cu = "INR";
 
     const upiQuery = `pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${encodeURIComponent(
@@ -1559,7 +1607,10 @@ const CheckoutPage = () => {
                 >
                   {SHOW_ONLINE_PAYMENT && (
                     <div
-                      onClick={() => setPaymentMethod("Online")}
+                      onClick={() => {
+                        hasUserSelectedPaymentMethod.current = true;
+                        setPaymentMethod("Online");
+                      }}
                       className={`relative cursor-pointer rounded-2xl border p-5 shadow-sm transition-all duration-200 ${
                         paymentMethod === "Online"
                           ? "border-[var(--theme-primary)] bg-[var(--theme-primary)] text-[var(--theme-primary-ink)] ring-2 ring-[var(--theme-primary)] ring-offset-2"
@@ -1593,7 +1644,10 @@ const CheckoutPage = () => {
 
                   {qrConfig.enabled && (qrConfig.upiId || qrConfig.qrCode) && (
                     <div
-                      onClick={() => setPaymentMethod("QR")}
+                      onClick={() => {
+                        hasUserSelectedPaymentMethod.current = true;
+                        setPaymentMethod("QR");
+                      }}
                       className={`relative cursor-pointer rounded-2xl border p-5 shadow-sm transition-all duration-200 ${
                         paymentMethod === "QR"
                           ? "border-[var(--theme-primary)] bg-[var(--theme-primary)] text-[var(--theme-primary-ink)] ring-2 ring-[var(--theme-primary)] ring-offset-2"
@@ -1626,7 +1680,10 @@ const CheckoutPage = () => {
                   )}
 
                   <div
-                    onClick={() => setPaymentMethod("POD")}
+                    onClick={() => {
+                      hasUserSelectedPaymentMethod.current = true;
+                      setPaymentMethod("POD");
+                    }}
                     className={`relative cursor-pointer rounded-2xl border p-5 shadow-sm transition-all duration-200 ${
                       paymentMethod === "POD"
                         ? "border-[var(--theme-primary)] bg-[var(--theme-primary)] text-[var(--theme-primary-ink)] ring-2 ring-[var(--theme-primary)] ring-offset-2"
@@ -1644,7 +1701,9 @@ const CheckoutPage = () => {
                       />
                     </div>
                     <p className={`text-xs ${paymentMethod === "POD" ? "text-gray-400" : "text-gray-500"}`}>
-                      Pay cash upon delivery
+                      {isCodAdvance
+                        ? `₹${COD_ADVANCE_AMOUNT} advance via QR required · Balance on delivery`
+                        : "Pay cash upon delivery"}
                     </p>
                     {!shippingToggles.calculateShippingForCOD && (
                       <div className="mt-2.5">
@@ -1672,7 +1731,9 @@ const CheckoutPage = () => {
                     : checkoutItems.length === 0
                       ? "Cart is Empty"
                       : paymentMethod === "POD"
-                        ? `Place Order — ₹${totalAmount}`
+                        ? isCodAdvance
+                          ? `Pay ₹${COD_ADVANCE_AMOUNT} Advance & Place Order`
+                          : `Place Order — ₹${totalAmount}`
                         : paymentMethod === "QR"
                           ? `Pay with QR — ₹${totalAmount}`
                           : `Pay Now — ₹${totalAmount}`}
@@ -1937,9 +1998,11 @@ const CheckoutPage = () => {
               : checkoutItems.length === 0
                 ? "Cart is Empty"
                 : paymentMethod === "POD"
-                  ? "Place Order"
+                  ? isCodAdvance
+                    ? `Pay ₹${COD_ADVANCE_AMOUNT} Advance`
+                    : "Place Order"
                   : paymentMethod === "QR"
-                    ? "Pay with QR"
+                    ? `Pay with QR — ₹${totalAmount}`
                     : "Pay Now"}
           </button>
 
@@ -2123,14 +2186,28 @@ const CheckoutPage = () => {
                 </div>
 
                 {/* Amount Pill */}
-                <div className="mt-4 p-3.5 rounded-2xl bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-100/80 flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-purple-600">Total Payable Amount</p>
-                    <p className="text-2xl font-black text-gray-900 mt-0.5">₹{totalAmount}</p>
+                <div className="mt-4 p-3.5 rounded-2xl bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-100/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-purple-600">
+                        {isCodAdvance ? "COD Advance Payable Amount" : "Total Payable Amount"}
+                      </p>
+                      <p className="text-2xl font-black text-gray-900 mt-0.5">₹{effectiveQrAmount}</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-purple-700 text-[11px] font-bold border border-purple-200/80 shadow-2xs whitespace-nowrap shrink-0">
+                     
+                      UPI Accepted
+                    </span>
                   </div>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-purple-700 text-xs font-bold border border-purple-200/60 shadow-xs">
-                    UPI Accepted
-                  </span>
+
+                  {isCodAdvance && (
+                    <div className="mt-2.5 pt-2 border-t border-purple-100/80 flex items-center justify-between text-[11px] text-slate-600">
+                      <span>Balance on delivery (cash):</span>
+                      <strong className="text-gray-900 font-bold text-xs">
+                        ₹{Math.max(Number(totalAmount) - effectiveQrAmount, 0).toLocaleString("en-IN")}
+                      </strong>
+                    </div>
+                  )}
                 </div>
 
                 {/* Mobile / QR View Mode Switcher */}
@@ -2175,7 +2252,7 @@ const CheckoutPage = () => {
                         <div className="w-full text-center mb-3">
                           <p className="text-xs font-bold text-slate-800">Tap your installed UPI app to pay</p>
                           <p className="text-[11px] text-slate-500 mt-0.5">
-                            Amount ₹{totalAmount} and payee are automatically pre-filled.
+                            Amount ₹{effectiveQrAmount} and payee are automatically pre-filled.
                           </p>
                         </div>
 
@@ -2343,7 +2420,7 @@ const CheckoutPage = () => {
 
                         <p className="mt-2 text-[11px] text-gray-500 text-center max-w-xs">
                           {dynamicQrUrl
-                            ? `Scan with GPay, PhonePe, or Paytm — ₹${totalAmount} is automatically locked in.`
+                            ? `Scan with GPay, PhonePe, or Paytm — ₹${effectiveQrAmount} is automatically locked in.`
                             : qrConfig.instructions || "Scan with any UPI app (GPay, PhonePe, Paytm) and complete payment."}
                         </p>
 
@@ -2365,13 +2442,16 @@ const CheckoutPage = () => {
                 {qrModalStep === "SUBMIT" && (() => {
                   const txStatus = validateTransactionId(qrTransactionId);
                   const isTxIdProvided = qrTransactionId.trim().length > 0;
-                  // Both fields are optional — only block submission if the customer typed an invalid UTR
-                  const canSubmitQr = !isTxIdProvided || txStatus.isValid;
+                  const isScreenshotProvided = Boolean(qrScreenshotFile);
+                  // Require at least one proof: a valid transaction ID OR an uploaded payment screenshot
+                  const hasProof = isScreenshotProvided || isTxIdProvided;
+                  const isTxValidIfPresent = !isTxIdProvided || txStatus.isValid;
+                  const canSubmitQr = hasProof && isTxValidIfPresent;
 
                   return (
                     <div className="mt-4 space-y-4">
-                      <p className="text-xs text-gray-500 font-medium">
-                        Enter your UPI Transaction ID (UTR) or attach payment screenshot (Optional):
+                      <p className="text-xs text-gray-600 font-medium">
+                        Enter your 12-digit UPI Transaction ID (UTR) or attach payment screenshot:
                       </p>
 
                       {/* Transaction ID input */}
@@ -2380,7 +2460,7 @@ const CheckoutPage = () => {
                           <label className="text-xs font-bold uppercase tracking-wider text-gray-700 block">
                             Transaction ID / UTR Number
                           </label>
-                          <span className="text-[11px] font-semibold text-gray-400 lowercase">(optional)</span>
+                          <span className="text-[11px] font-medium text-purple-600 lowercase">(or upload screenshot below)</span>
                         </div>
 
                         <div className="relative">
@@ -2422,7 +2502,7 @@ const CheckoutPage = () => {
                           </p>
                         ) : (
                           <p className="text-[10px] text-gray-400">
-                            Standard UPI UTR is 12 digits (found on GPay, PhonePe, Paytm, or bank receipt). Optional, helps faster verification.
+                            Standard UPI UTR is 12 digits (found on GPay, PhonePe, Paytm, or bank receipt).
                           </p>
                         )}
                       </div>
@@ -2439,7 +2519,7 @@ const CheckoutPage = () => {
                           <label className="text-xs font-bold uppercase tracking-wider text-gray-700 block">
                             Payment Screenshot
                           </label>
-                          <span className="text-[11px] font-semibold text-gray-400 lowercase">(optional)</span>
+                          <span className="text-[11px] font-medium text-purple-600 lowercase">(or enter UTR above)</span>
                         </div>
                         {qrScreenshotPreview ? (
                           <div className="relative rounded-2xl border border-gray-200 bg-gray-50 p-3 flex items-center gap-3">
@@ -2462,7 +2542,7 @@ const CheckoutPage = () => {
                                 setQrScreenshotFile(null);
                                 setQrScreenshotPreview(null);
                               }}
-                              className="p-1.5 rounded-lg hover:bg-gray-200 text-gray-400 hover:text-red-500 transition-colors"
+                              className="p-1.5 rounded-lg hover:bg-gray-200 text-gray-400 hover:text-red-500 transition-colors cursor-pointer"
                               title="Remove screenshot"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -2471,7 +2551,7 @@ const CheckoutPage = () => {
                         ) : (
                           <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-200 rounded-2xl cursor-pointer hover:border-purple-400 hover:bg-purple-50/20 transition-all">
                             <UploadCloud className="w-7 h-7 text-purple-400 mb-1" />
-                            <span className="text-xs font-bold text-gray-700">Upload payment screenshot (optional)</span>
+                            <span className="text-xs font-bold text-gray-700">Upload payment screenshot</span>
                             <span className="text-[10px] text-gray-400 mt-0.5">PNG, JPG or WebP (Max 5MB)</span>
                             <input
                               type="file"
@@ -2492,6 +2572,13 @@ const CheckoutPage = () => {
                         )}
                       </div>
 
+                      {!hasProof && (
+                        <p className="text-[11px] text-amber-700 font-medium flex items-center gap-1.5 bg-amber-50 py-2 px-3 rounded-xl border border-amber-200">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                          Enter 12-digit UTR or upload screenshot to activate the confirm button.
+                        </p>
+                      )}
+
                       {/* Actions */}
                       <div className="pt-2 flex items-center gap-3">
                         <button
@@ -2509,6 +2596,8 @@ const CheckoutPage = () => {
                         >
                           {qrSubmitting ? (
                             <>Submitting Order…</>
+                          ) : isCodAdvance ? (
+                            <>Confirm &amp; Place COD Order</>
                           ) : (
                             <>Confirm &amp; Place Order</>
                           )}
@@ -2549,7 +2638,17 @@ const CheckoutPage = () => {
                   Order Confirmed!
                 </h2>
                 <p className="text-gray-500 mb-8">
-                  We've received your order and will begin processing it right away.
+                  {isCodAdvance ? (
+                    <>
+                      ₹{COD_ADVANCE_AMOUNT} advance payment received via UPI. Remaining balance of{" "}
+                      <strong className="text-gray-900 font-bold">
+                        ₹{Math.max(Number(totalAmount) - COD_ADVANCE_AMOUNT, 0).toLocaleString("en-IN")}
+                      </strong>{" "}
+                      will be collected in cash upon delivery.
+                    </>
+                  ) : (
+                    "We've received your order and will begin processing it right away."
+                  )}
                 </p>
 
                 <button

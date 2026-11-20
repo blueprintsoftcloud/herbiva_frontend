@@ -61,6 +61,7 @@ interface ProductVariant {
   options: Record<string, string>;
   sku?: string;
   priceOverride?: number;
+  discountOverride?: number | null;
   stock: number;
   isActive: boolean;
   images?: string[];
@@ -973,11 +974,17 @@ export default function AdminProductStockManagement() {
           /* ── Premium Card Grid View ───────────────────────────────────────── */
           <div className="p-3.5 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5">
             {sortedProducts.map((p) => {
-              const displayPrice = p.salePrice || p.price;
-              const hasDiscount = p.basePrice && p.basePrice > displayPrice;
+              const rawPrice = Number(p.price || 0);
+              const discount = Number(p.discount || 0);
+              const hasDiscount = discount > 0;
+              const sellingPrice = hasDiscount
+                ? calculateDiscountedPrice(rawPrice, discount)
+                : (p.salePrice != null ? Number(p.salePrice) : rawPrice);
+              const baseMrp = p.basePrice != null && p.basePrice > sellingPrice ? Number(p.basePrice) : rawPrice;
               const discountPercent = hasDiscount
-                ? Math.round(((p.basePrice! - displayPrice) / p.basePrice!) * 100)
-                : 0;
+                ? discount
+                : (baseMrp > sellingPrice ? Math.round(((baseMrp - sellingPrice) / baseMrp) * 100) : 0);
+              const showDiscount = hasDiscount || (baseMrp > sellingPrice);
               const resolvedImg = resolveProductImage(p.image);
 
               return (
@@ -1040,12 +1047,12 @@ export default function AdminProductStockManagement() {
                             {p.priceRange ? (
                               <span>₹{p.priceRange.min} – ₹{p.priceRange.max}</span>
                             ) : (
-                              <span>₹{displayPrice}</span>
+                              <span>₹{sellingPrice.toLocaleString("en-IN")}</span>
                             )}
                           </div>
-                          {hasDiscount && (
+                          {showDiscount && !p.priceRange && (
                             <div className="flex items-center justify-end gap-1 text-[10px]">
-                              <span className="line-through text-slate-400">₹{p.basePrice}</span>
+                              <span className="line-through text-slate-400">₹{baseMrp.toLocaleString("en-IN")}</span>
                               <span className="font-semibold text-emerald-600">({discountPercent}% OFF)</span>
                             </div>
                           )}
@@ -1124,11 +1131,17 @@ export default function AdminProductStockManagement() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {sortedProducts.map((p) => {
-                  const displayPrice = p.salePrice || p.price;
-                  const hasDiscount = p.basePrice && p.basePrice > displayPrice;
+                  const rawPrice = Number(p.price || 0);
+                  const discount = Number(p.discount || 0);
+                  const hasDiscount = discount > 0;
+                  const sellingPrice = hasDiscount
+                    ? calculateDiscountedPrice(rawPrice, discount)
+                    : (p.salePrice != null ? Number(p.salePrice) : rawPrice);
+                  const baseMrp = p.basePrice != null && p.basePrice > sellingPrice ? Number(p.basePrice) : rawPrice;
                   const discountPercent = hasDiscount
-                    ? Math.round(((p.basePrice! - displayPrice) / p.basePrice!) * 100)
-                    : 0;
+                    ? discount
+                    : (baseMrp > sellingPrice ? Math.round(((baseMrp - sellingPrice) / baseMrp) * 100) : 0);
+                  const showDiscount = hasDiscount || (baseMrp > sellingPrice);
                   const resolvedImg = resolveProductImage(p.image);
 
                   return (
@@ -1182,12 +1195,12 @@ export default function AdminProductStockManagement() {
                               ₹{p.priceRange.min} – ₹{p.priceRange.max}
                             </span>
                           ) : (
-                            <span>₹{displayPrice}</span>
+                            <span>₹{sellingPrice.toLocaleString("en-IN")}</span>
                           )}
                         </div>
-                        {hasDiscount && (
+                        {showDiscount && !p.priceRange && (
                           <div className="flex items-center gap-1.5 text-xs">
-                            <span className="line-through text-slate-400">₹{p.basePrice}</span>
+                            <span className="line-through text-slate-400">₹{baseMrp.toLocaleString("en-IN")}</span>
                             <span className="font-semibold text-emerald-600">({discountPercent}% OFF)</span>
                           </div>
                         )}
@@ -1198,7 +1211,7 @@ export default function AdminProductStockManagement() {
                         <div className="flex flex-col items-start gap-1">
                           {renderStockBadge(p.stock)}
                           <span className="text-[11px] text-slate-400">
-                            Est. Value: ₹{((p.stock ?? 0) * (displayPrice ?? 0)).toLocaleString("en-IN")}
+                            Est. Value: ₹{((p.stock ?? 0) * (sellingPrice ?? 0)).toLocaleString("en-IN")}
                           </span>
                         </div>
                       </td>
@@ -1732,13 +1745,25 @@ export default function AdminProductStockManagement() {
                                       .map(([k, val]) => `${k}: ${val}`)
                                       .join(", ");
                                     const currentVal = variantStockInputs[v.id] ?? v.stock;
+                                    const rawVariantPrice = Number(v.priceOverride || detailData.product.price || 0);
+                                    const variantDiscount = Number(v.discountOverride != null ? v.discountOverride : (detailData.product.discount || 0));
+                                    const hasVariantDiscount = variantDiscount > 0;
+                                    const variantSellingPrice = hasVariantDiscount ? calculateDiscountedPrice(rawVariantPrice, variantDiscount) : rawVariantPrice;
 
                                     return (
                                       <tr key={v.id} className="hover:bg-slate-50/60">
                                         <td className="p-3 font-semibold text-slate-800">{optString || "Default"}</td>
                                         <td className="p-3 font-mono text-slate-500">{v.sku || "—"}</td>
                                         <td className="p-3 font-medium text-slate-700">
-                                          ₹{v.priceOverride || detailData.product.price}
+                                          <div className="font-bold text-slate-900">
+                                            ₹{variantSellingPrice.toLocaleString("en-IN")}
+                                          </div>
+                                          {hasVariantDiscount && (
+                                            <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                                              <span className="line-through text-slate-400">₹{rawVariantPrice.toLocaleString("en-IN")}</span>
+                                              <span className="font-bold text-emerald-600">({variantDiscount}% OFF)</span>
+                                            </div>
+                                          )}
                                         </td>
                                         <td className="p-3">
                                           <div className="flex items-center justify-center gap-1.5">

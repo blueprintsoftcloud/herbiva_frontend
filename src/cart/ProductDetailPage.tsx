@@ -982,13 +982,9 @@ export default function ProductDetailPage() {
     }
   };
 
-  const handleBuyNow = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleBuyNow = (e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
     if (!product) return;
-    if (!user.isAuthenticated) {
-      window.dispatchEvent(new CustomEvent("openCustomerAuth"));
-      return;
-    }
     if (hasVariants && !selectedVariant) {
       toast.error(`Please select ${optionAxesLabel}`, { id: "select-variant-first" });
       return;
@@ -997,8 +993,43 @@ export default function ProductDetailPage() {
       toast.error("Sorry, this product is out of stock.", { id: "buynow-oos" });
       return;
     }
+    if (!user.isAuthenticated) {
+      sessionStorage.setItem("pendingBuyNow", JSON.stringify({
+        productId: product.id,
+        variantId: selectedVariant?.id ?? null,
+        quantity: quantity,
+      }));
+      window.dispatchEvent(new CustomEvent("openCustomerAuth"));
+      return;
+    }
     setShowDeliveryModal(true);
   };
+
+  // If user just completed OTP authentication after clicking "Buy Now", automatically resume flow
+  useEffect(() => {
+    if (!user.isAuthenticated || !product) return;
+    const raw = sessionStorage.getItem("pendingBuyNow");
+    if (!raw) return;
+
+    try {
+      const pending = JSON.parse(raw);
+      if (pending && String(pending.productId) === String(product.id)) {
+        sessionStorage.removeItem("pendingBuyNow");
+        if (pending.variantId && hasVariants && activeVariants.length > 0) {
+          const matchedVariant = activeVariants.find((v) => v.id === pending.variantId);
+          if (matchedVariant && matchedVariant.options) {
+            setSelectedOptions(matchedVariant.options);
+          }
+        }
+        if (pending.quantity && typeof pending.quantity === "number") {
+          setQuantity(pending.quantity);
+        }
+        setShowDeliveryModal(true);
+      }
+    } catch {
+      sessionStorage.removeItem("pendingBuyNow");
+    }
+  }, [user.isAuthenticated, product, hasVariants, activeVariants]);
 
   const handleRelatedAddToCart = async (productId: string): Promise<void> => {
     if (!addToCart) return;

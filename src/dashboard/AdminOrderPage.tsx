@@ -4,6 +4,7 @@ import api from "../utils/api";
 import toast from "react-hot-toast";
 import { stripHtml } from "../utils/sanitizeHtml";
 import { fetchPincodeDetails } from "../utils/pincodeLookup";
+import { calculateDiscountedPrice } from "../utils/product";
 import {
   MagnifyingGlassIcon,
   UserCircleIcon,
@@ -83,6 +84,7 @@ interface Product {
   image?: string;
   description?: string;
   price: number;
+  discount?: number;
   stock: number;
   category?: { id: string; name: string };
   /** Active option combinations (Storage/Color, Weight, ...) this product is sold
@@ -97,10 +99,12 @@ interface CartItem {
   variantId?: string | null;
   variantOptions?: Record<string, string> | null;
   /** Snapshot of the effective unit price at the moment this line was added —
-   * either the picked variant's priceOverride or the product's own price. Stored
-   * here (not recomputed from `products`) because the product list can page/search
-   * away from what's already in the cart. */
+   * either the picked variant's discounted price or the product's own discounted price. */
   unitPrice: number;
+  /** Base price before discount */
+  basePrice?: number;
+  /** Discount percentage applied */
+  discount?: number;
   /** Stock ceiling for the quantity stepper — the variant's own stock once one is
    * picked (Product.stock is meaningless for a variant product), else the product's. */
   maxStock: number;
@@ -196,6 +200,7 @@ const INDIAN_STATES = [
 interface ProductVariantDropdownProps {
   variants: ProductVariant[];
   basePrice: number;
+  productDiscount?: number;
   selectedVariantId: string;
   onSelect: (variantId: string) => void;
 }
@@ -203,6 +208,7 @@ interface ProductVariantDropdownProps {
 function ProductVariantDropdown({
   variants,
   basePrice,
+  productDiscount = 0,
   selectedVariantId,
   onSelect,
 }: ProductVariantDropdownProps) {
@@ -210,6 +216,13 @@ function ProductVariantDropdown({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const selectedVariant = variants.find(v => v.id === selectedVariantId);
+  const selectedRawPrice = selectedVariant ? (selectedVariant.priceOverride ?? basePrice) : basePrice;
+  const selectedDiscount = selectedVariant
+    ? (selectedVariant.discountOverride != null ? selectedVariant.discountOverride : (productDiscount || 0))
+    : 0;
+  const selectedEffectivePrice = selectedDiscount > 0
+    ? calculateDiscountedPrice(selectedRawPrice, selectedDiscount)
+    : selectedRawPrice;
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -248,8 +261,13 @@ function ProductVariantDropdown({
                 {formatVariantLabel(selectedVariant.options)}
               </span>
               <span className="text-indigo-600 font-bold shrink-0">
-                ₹{(selectedVariant.priceOverride ?? basePrice).toLocaleString("en-IN")}
+                ₹{selectedEffectivePrice.toLocaleString("en-IN")}
               </span>
+              {selectedDiscount > 0 && (
+                <span className="line-through text-gray-400 text-[10px] shrink-0">
+                  ₹{selectedRawPrice.toLocaleString("en-IN")}
+                </span>
+              )}
               <span
                 className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
                   selectedVariant.stock > 0
@@ -278,7 +296,9 @@ function ProductVariantDropdown({
             {variants.map(v => {
               const isSelected = v.id === selectedVariantId;
               const isOutOfStock = v.stock <= 0;
-              const price = v.priceOverride ?? basePrice;
+              const rawPrice = v.priceOverride ?? basePrice;
+              const discount = v.discountOverride != null ? v.discountOverride : (productDiscount || 0);
+              const effectivePrice = discount > 0 ? calculateDiscountedPrice(rawPrice, discount) : rawPrice;
 
               return (
                 <button
@@ -311,9 +331,16 @@ function ProductVariantDropdown({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className={`font-bold ${isSelected ? "text-indigo-700" : "text-gray-900"}`}>
-                      ₹{price.toLocaleString("en-IN")}
-                    </span>
+                    <div className="text-right">
+                      <span className={`font-bold ${isSelected ? "text-indigo-700" : "text-gray-900"}`}>
+                        ₹{effectivePrice.toLocaleString("en-IN")}
+                      </span>
+                      {discount > 0 && (
+                        <span className="line-through text-gray-400 text-[10px] ml-1.5">
+                          ₹{rawPrice.toLocaleString("en-IN")}
+                        </span>
+                      )}
+                    </div>
                     <span
                       className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
                         v.stock > 0
@@ -750,7 +777,9 @@ export default function AdminOrderPage() {
       toast.error(`Select an option for "${product.name}" first`, { id: "admin-order-pick-variant" });
       return;
     }
-    const unitPrice = variant?.priceOverride ?? product.price;
+    const rawPrice = variant?.priceOverride ?? product.price;
+    const discount = Number(variant?.discountOverride != null ? variant.discountOverride : (product.discount || 0));
+    const unitPrice = discount > 0 ? calculateDiscountedPrice(rawPrice, discount) : rawPrice;
     const maxStock = variant ? variant.stock : product.stock;
     setCart(prev => {
       const existing = prev.find(c => c.product.id === product.id && String(c.variantId ?? "") === String(variantId ?? ""));
@@ -761,7 +790,16 @@ export default function AdminOrderPage() {
       }
       return [
         ...prev,
-        { product, variantId: variant?.id ?? null, variantOptions: variant?.options ?? null, unitPrice, maxStock, quantity: 1 },
+        {
+          product,
+          variantId: variant?.id ?? null,
+          variantOptions: variant?.options ?? null,
+          unitPrice,
+          basePrice: rawPrice,
+          discount: discount > 0 ? discount : undefined,
+          maxStock,
+          quantity: 1,
+        },
       ];
     });
   };
@@ -1459,6 +1497,7 @@ export default function AdminOrderPage() {
                               <ProductVariantDropdown
                                 variants={p.variants!}
                                 basePrice={p.price}
+                                productDiscount={p.discount}
                                 selectedVariantId={selectedVid}
                                 onSelect={vid => {
                                   setSelectedVariantByProduct(prev => ({ ...prev, [p.id]: vid }));
@@ -1470,10 +1509,25 @@ export default function AdminOrderPage() {
                               />
                             </div>
                           ) : (
-                            <p className="text-xs text-gray-500 mt-1">
-                              ₹{p.price.toLocaleString("en-IN")} · Stock: {p.stock}
-                              {p.stock <= 0 && <span className="text-rose-600 font-semibold ml-1.5">(Out of stock)</span>}
-                            </p>
+                            (() => {
+                              const discount = Number(p.discount || 0);
+                              const hasDiscount = discount > 0;
+                              const effectivePrice = hasDiscount ? calculateDiscountedPrice(p.price, discount) : p.price;
+                              return (
+                                <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-gray-800">₹{effectivePrice.toLocaleString("en-IN")}</span>
+                                  {hasDiscount && (
+                                    <>
+                                      <span className="line-through text-gray-400 text-[11px]">₹{p.price.toLocaleString("en-IN")}</span>
+                                      <span className="text-emerald-600 font-semibold text-[11px]">({discount}% OFF)</span>
+                                    </>
+                                  )}
+                                  <span className="text-gray-300">·</span>
+                                  <span>Stock: {p.stock}</span>
+                                  {p.stock <= 0 && <span className="text-rose-600 font-semibold ml-1.5">(Out of stock)</span>}
+                                </p>
+                              );
+                            })()
                           )}
                         </div>
                         {inCart ? (
@@ -1546,7 +1600,14 @@ export default function AdminOrderPage() {
                             {Object.entries(item.variantOptions).map(([k, v]) => `${k}: ${v}`).join(" · ")}
                           </p>
                         )}
-                        <p className="text-xs text-gray-500">₹{item.unitPrice.toLocaleString("en-IN")} × {item.quantity}</p>
+                        <p className="text-xs text-gray-500">
+                          ₹{item.unitPrice.toLocaleString("en-IN")} × {item.quantity}
+                          {item.basePrice && item.basePrice > item.unitPrice && (
+                            <span className="line-through text-gray-400 text-[10px] ml-1.5">
+                              ₹{item.basePrice.toLocaleString("en-IN")}
+                            </span>
+                          )}
+                        </p>
                       </div>
                       <p className="text-xs font-bold text-indigo-600 shrink-0">₹{(item.unitPrice * item.quantity).toLocaleString("en-IN")}</p>
                       <button type="button" onClick={() => removeFromCart(item.product.id, item.variantId)}
@@ -2242,7 +2303,15 @@ export default function AdminOrderPage() {
                         )}
                       </td>
                       <td className="py-2 text-center text-gray-600">{item.quantity}</td>
-                      <td className="py-2 text-right font-semibold text-gray-800">₹{(item.unitPrice * item.quantity).toLocaleString("en-IN")}</td>
+                      <td className="py-2 text-right font-semibold text-gray-800">
+                        <div>₹{(item.unitPrice * item.quantity).toLocaleString("en-IN")}</div>
+                        {item.basePrice && item.basePrice > item.unitPrice && (
+                          <div className="text-[11px] text-gray-400 font-normal">
+                            <span className="line-through">₹{(item.basePrice * item.quantity).toLocaleString("en-IN")}</span>
+                            {item.discount ? <span className="text-emerald-600 font-semibold ml-1">({item.discount}% OFF)</span> : null}
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

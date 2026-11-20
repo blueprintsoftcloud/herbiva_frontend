@@ -73,6 +73,7 @@ interface Order {
   discountAmount: number;
   shippingCharge: number;
   finalAmount: number;
+  advanceAmount?: number;
   orderStatus: string;
   paymentMethod?: string;
   paymentStatus?: string;
@@ -2451,6 +2452,18 @@ export default function AdminOrderManagementPage() {
                               </span>
                             )}
 
+                            {/* COD Advance Paid Badge */}
+                            {(order.paymentMethod === "POD" || order.paymentMethod === "COD") &&
+                              Boolean((order.advanceAmount && order.advanceAmount > 0) || order.paymentScreenshot || order.transactionId) && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/90 shadow-2xs"
+                                  title={`Advance of ₹${order.advanceAmount || 100} paid via UPI QR`}
+                                >
+                                  <CheckCircleIcon className="size-3.5 text-emerald-600" />
+                                  Advance Paid
+                                </span>
+                            )}
+
                             {/* Payment status badge for active orders */}
                             {order.orderStatus !== "CANCELLED" && (
                               <>
@@ -3040,6 +3053,30 @@ export default function AdminOrderManagementPage() {
                         </div>
                       )}
                     </div>
+
+                    {/* COD Advance Breakdown */}
+                    {(selectedOrder.paymentMethod === "POD" || selectedOrder.paymentMethod === "COD") &&
+                      Boolean((selectedOrder.advanceAmount && selectedOrder.advanceAmount > 0) || selectedOrder.paymentScreenshot || selectedOrder.transactionId) && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-600 font-medium">Total Order Amount:</span>
+                            <span className="font-bold text-slate-900">₹{selectedOrder.finalAmount?.toLocaleString("en-IN")}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-emerald-800">
+                            <span className="font-semibold flex items-center gap-1">
+                              <CheckCircleIcon className="size-4 text-emerald-600" />
+                              Advance Paid (via UPI QR):
+                            </span>
+                            <span className="font-extrabold text-emerald-700">₹{(selectedOrder.advanceAmount || 100).toLocaleString("en-IN")}</span>
+                          </div>
+                          <div className="pt-2 border-t border-emerald-200/80 flex items-center justify-between text-amber-900 bg-amber-50/90 -mx-3.5 -mb-3.5 p-3 rounded-b-xl border-t">
+                            <span className="font-bold text-xs uppercase tracking-wider text-amber-800">Cash to Collect on Delivery:</span>
+                            <span className="font-black text-sm text-amber-950">
+                              ₹{Math.max((selectedOrder.finalAmount || 0) - (selectedOrder.advanceAmount || 100), 0).toLocaleString("en-IN")}
+                            </span>
+                          </div>
+                        </div>
+                      )}
 
                     {/* Direct refund action if payment was collected on a cancelled or returned order */}
                     {selectedOrder.paymentStatus === "PAID" &&
