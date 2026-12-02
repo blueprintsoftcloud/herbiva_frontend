@@ -38,7 +38,7 @@ import {
   MagnifyingGlassIcon,
   ExclamationTriangleIcon,
 } from "@heroicons/react/24/outline";
-import { Printer } from "lucide-react";
+import { Printer, Copy } from "lucide-react";
 import toast from "react-hot-toast";
 import BulkInvoiceModal from "./BulkInvoiceModal";
 import DatePicker from "../components/DatePicker";
@@ -2452,17 +2452,6 @@ export default function AdminOrderManagementPage() {
                               </span>
                             )}
 
-                            {/* COD Advance Paid Badge */}
-                            {(order.paymentMethod === "POD" || order.paymentMethod === "COD") &&
-                              Boolean((order.advanceAmount && order.advanceAmount > 0) || order.paymentScreenshot || order.transactionId) && (
-                                <span
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/90 shadow-2xs"
-                                  title={`Advance of ₹${order.advanceAmount || 100} paid via UPI QR`}
-                                >
-                                  <CheckCircleIcon className="size-3.5 text-emerald-600" />
-                                  Advance Paid
-                                </span>
-                            )}
 
                             {/* Payment status badge for active orders */}
                             {order.orderStatus !== "CANCELLED" && (
@@ -2772,17 +2761,45 @@ export default function AdminOrderManagementPage() {
 
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
 
-                  {/* Account Metadata profile */}
+                  {/* Account Metadata & Delivery Address (Top Card for Easy Copy) */}
                   <section className="space-y-4 rounded-2xl border border-slate-200/80 bg-slate-50/50 p-5">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-start gap-3">
                       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm font-bold">
                         <UserIcon className="size-5" />
                       </div>
-                      <div className="min-w-0 flex-1 truncate">
-                        <p className="text-sm font-bold text-slate-900 truncate">
-                          {selectedOrder.user?.username || "N/A"}
-                        </p>
-                        <p className="text-xs text-slate-500 truncate mt-0.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-bold text-slate-900 select-text break-words">
+                            {selectedOrder.user?.username || "N/A"}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const rawPhone = selectedOrder.user?.phone || (selectedOrder.shippingAddress as any)?.phone || (selectedOrder as any).phone;
+                              const addr = selectedOrder.shippingAddress;
+                              const addressParts = [
+                                addr?.fullAddress,
+                                addr?.locality ? `Post Office: ${addr.locality}` : null,
+                                [addr?.city, addr?.state, addr?.zipCode].filter(Boolean).join(", "),
+                                addr?.country,
+                              ].filter(Boolean);
+                              const lines = [
+                                selectedOrder.user?.username || "N/A",
+                                rawPhone ? `Phone: ${rawPhone}` : null,
+                                selectedOrder.user?.email ? `Email: ${selectedOrder.user.email}` : null,
+                                addressParts.length > 0 ? `Address: ${addressParts.join(", ")}` : null,
+                              ].filter(Boolean);
+                              navigator.clipboard.writeText(lines.join("\n"));
+                              toast.success("Customer details copied!");
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-2xs hover:bg-slate-900 hover:text-white transition-all cursor-pointer active:scale-95"
+                            title="Copy customer name, phone & address"
+                          >
+                            <Copy className="size-3" />
+                            <span>Copy</span>
+                          </button>
+                        </div>
+                        <p className="text-xs text-slate-500 truncate mt-0.5 select-text">
                           {selectedOrder.user?.email || "No email provided"}
                         </p>
                         {(() => {
@@ -2791,7 +2808,7 @@ export default function AdminOrderManagementPage() {
                           if (!rawPhone) return null;
                           return (
                             <div className="flex items-center gap-2 mt-1">
-                              <p className="text-xs font-semibold text-slate-700 truncate">
+                              <p className="text-xs font-semibold text-slate-700 truncate select-text">
                                 {rawPhone}
                               </p>
                               {waUrl && (
@@ -2811,6 +2828,48 @@ export default function AdminOrderManagementPage() {
                         })()}
                       </div>
                     </div>
+
+                    {selectedOrder.shippingAddress && (
+                      <>
+                        <hr className="border-slate-200/60" />
+                        <div className="space-y-2 select-text">
+                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Delivery Address</p>
+                          {selectedOrder.shippingAddress.fullAddress && (
+                            <p className="text-xs font-semibold text-slate-800 leading-relaxed">
+                              {selectedOrder.shippingAddress.fullAddress}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 font-medium">
+                            {selectedOrder.shippingAddress.locality && (
+                              <span><span className="text-slate-400">Post Office: </span><strong className="text-slate-800">{selectedOrder.shippingAddress.locality}</strong></span>
+                            )}
+                            {selectedOrder.shippingAddress.city && (
+                              <span><span className="text-slate-400">City: </span>{selectedOrder.shippingAddress.city}</span>
+                            )}
+                            {selectedOrder.shippingAddress.state && (
+                              <span><span className="text-slate-400">State: </span>{selectedOrder.shippingAddress.state}</span>
+                            )}
+                            {selectedOrder.shippingAddress.zipCode && (
+                              <span><span className="text-slate-400">PIN: </span>{selectedOrder.shippingAddress.zipCode}</span>
+                            )}
+                            {selectedOrder.shippingAddress.country && (
+                              <span><span className="text-slate-400">Country: </span>{selectedOrder.shippingAddress.country}</span>
+                            )}
+                          </div>
+                          {selectedOrder.shippingAddress.lat && selectedOrder.shippingAddress.lng && (
+                            <a
+                              href={`https://maps.google.com/?q=${selectedOrder.shippingAddress.lat},${selectedOrder.shippingAddress.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[10px] font-bold text-indigo-600 hover:underline mt-1"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+                              View on Google Maps
+                            </a>
+                          )}
+                        </div>
+                      </>
+                    )}
 
                     <hr className="border-slate-200/60" />
 
@@ -3054,30 +3113,6 @@ export default function AdminOrderManagementPage() {
                       )}
                     </div>
 
-                    {/* COD Advance Breakdown */}
-                    {(selectedOrder.paymentMethod === "POD" || selectedOrder.paymentMethod === "COD") &&
-                      Boolean((selectedOrder.advanceAmount && selectedOrder.advanceAmount > 0) || selectedOrder.paymentScreenshot || selectedOrder.transactionId) && (
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="text-slate-600 font-medium">Total Order Amount:</span>
-                            <span className="font-bold text-slate-900">₹{selectedOrder.finalAmount?.toLocaleString("en-IN")}</span>
-                          </div>
-                          <div className="flex items-center justify-between text-emerald-800">
-                            <span className="font-semibold flex items-center gap-1">
-                              <CheckCircleIcon className="size-4 text-emerald-600" />
-                              Advance Paid (via UPI QR):
-                            </span>
-                            <span className="font-extrabold text-emerald-700">₹{(selectedOrder.advanceAmount || 100).toLocaleString("en-IN")}</span>
-                          </div>
-                          <div className="pt-2 border-t border-emerald-200/80 flex items-center justify-between text-amber-900 bg-amber-50/90 -mx-3.5 -mb-3.5 p-3 rounded-b-xl border-t">
-                            <span className="font-bold text-xs uppercase tracking-wider text-amber-800">Cash to Collect on Delivery:</span>
-                            <span className="font-black text-sm text-amber-950">
-                              ₹{Math.max((selectedOrder.finalAmount || 0) - (selectedOrder.advanceAmount || 100), 0).toLocaleString("en-IN")}
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
                     {/* Direct refund action if payment was collected on a cancelled or returned order */}
                     {selectedOrder.paymentStatus === "PAID" &&
                       (selectedOrder.orderStatus === "CANCELLED" || selectedOrder.orderStatus === "RETURNED") && (
@@ -3196,46 +3231,6 @@ export default function AdminOrderManagementPage() {
                       })}
                     </div>
                   </section>
-
-                  {/* Delivery Address Section */}
-                  {selectedOrder.shippingAddress && (
-                    <section className="space-y-3 rounded-2xl border border-slate-200/80 p-5 bg-white">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Delivery Address</p>
-                      {selectedOrder.shippingAddress.fullAddress && (
-                        <p className="text-xs font-semibold text-slate-800 leading-relaxed">
-                          {selectedOrder.shippingAddress.fullAddress}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 font-medium">
-                        {selectedOrder.shippingAddress.locality && (
-                          <span><span className="text-slate-400">Post Office: </span><strong className="text-slate-800">{selectedOrder.shippingAddress.locality}</strong></span>
-                        )}
-                        {selectedOrder.shippingAddress.city && (
-                          <span><span className="text-slate-400">City: </span>{selectedOrder.shippingAddress.city}</span>
-                        )}
-                        {selectedOrder.shippingAddress.state && (
-                          <span><span className="text-slate-400">State: </span>{selectedOrder.shippingAddress.state}</span>
-                        )}
-                        {selectedOrder.shippingAddress.zipCode && (
-                          <span><span className="text-slate-400">PIN: </span>{selectedOrder.shippingAddress.zipCode}</span>
-                        )}
-                        {selectedOrder.shippingAddress.country && (
-                          <span><span className="text-slate-400">Country: </span>{selectedOrder.shippingAddress.country}</span>
-                        )}
-                      </div>
-                      {selectedOrder.shippingAddress.lat && selectedOrder.shippingAddress.lng && (
-                        <a
-                          href={`https://maps.google.com/?q=${selectedOrder.shippingAddress.lat},${selectedOrder.shippingAddress.lng}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-[10px] font-bold text-indigo-600 hover:underline mt-1"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
-                          View on Google Maps
-                        </a>
-                      )}
-                    </section>
-                  )}
 
                   {(selectedOrder.deliveryPartnerName || selectedOrder.trackingId || selectedOrder.shippingNote) && (
                     <section className="px-5 py-4 border-b border-slate-100">
